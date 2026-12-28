@@ -1,4 +1,4 @@
-Steps to build application
+Steps to Build application
 ------------------------
 - Generate spec.md file (ask AI tool to brainstrom idea)
 - Build front end with mockup backend (use loveable or any other AI tool)
@@ -8,7 +8,9 @@ Steps to build application
 - configure to use .env file & make file generation
 
 
-
+=============================
+== Building the Application =
+=============================
 
 Initial Prompt
 ------------------------
@@ -86,3 +88,10 @@ Swith in-memory with file based DB
 Replace the in-memory store with a database. Configure to use SQLite and SQLAlchemy.
 Use an environment variable to configure which DB the server should connect to.
 Make it database-agnostic - later we will add support for other databases (e.g. Postgres).
+
+
+
+
+=============================
+=  Deploy the application   =
+=============================
