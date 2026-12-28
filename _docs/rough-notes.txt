@@ -9,3 +9,23 @@ Create openapi.yaml at the repository root.
 Specify the backend this frontend expects: every endpoint, method, path, request body, response body, and which endpoints need authentication.
 
 
+backend implementation
+---------------------
+Build a FastAPI backend in backend/ that implements the openapi.yaml spec.
+
+Use an in-memory store and seed it with data so the frontend has something to show. Add authentication with hashed passwords and bearer tokens for the endpoints that need it.
+
+Split the code into modules - routers, models, store, auth
+
+Write tests
+
+
+# Run backend application
+cd backend
+uv run uvicorn main:app --reload --port 8000
+uv run pytest -v
+
+
+run backend application
+-----------------
+Create a Makefile so I can easily run it.
