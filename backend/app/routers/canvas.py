@@ -17,7 +17,7 @@ from app.models.schemas import (
     CanvasExportResponse,
     SubmitCanvasOperationRequest,
 )
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 
 router = APIRouter(prefix="/api/v1/sessions/{sessionId}", tags=["Canvas"])
 
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/v1/sessions/{sessionId}", tags=["Canvas"])
 def get_canvas_access(
     sessionId: str,
     actor: ActorContext = Depends(require_actor),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> CanvasAccessResponse:
     return store.get_canvas_access(
         session_id=sessionId,
@@ -41,7 +41,7 @@ async def submit_canvas_operation(
     sessionId: str,
     body: SubmitCanvasOperationRequest,
     credentials: CollabCredentials = Depends(require_collab_credentials),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> CanvasOperation:
     return await store.submit_operation(
         session_id=sessionId,
@@ -55,7 +55,7 @@ async def submit_canvas_operation(
 def export_canvas_json(
     sessionId: str,
     actor: ActorContext = Depends(require_actor),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> CanvasExportResponse:
     return store.export_canvas_json(
         session_id=sessionId,
@@ -69,6 +69,6 @@ def export_canvas_json(
 def get_audit_events(
     sessionId: str,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> List[AuditEvent]:
     return store.get_audit_events(current_user.id, sessionId)

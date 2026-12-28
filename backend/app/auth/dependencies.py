@@ -8,7 +8,7 @@ from fastapi import Depends, Header, Query, Request
 from app.auth.security import decode_access_token
 from app.errors import APIError
 from app.models.domain import CollabCredentials, ParticipantRole, User
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class ActorContext:
         return self.credentials.role if self.credentials else None
 
 
-def get_store(request: Request) -> InMemoryStore:
+def get_store(request: Request) -> DatabaseStore:
     return request.app.state.store
 
 
@@ -41,7 +41,7 @@ def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
 
 def require_interviewer(
     authorization: Optional[str] = Header(default=None),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> User:
     """Enforce `interviewerAuth` (Bearer JWT). Rejects missing, invalid, or guest tokens."""
     token = _extract_bearer_token(authorization)
@@ -64,7 +64,7 @@ def require_interviewer(
 
 def require_actor(
     authorization: Optional[str] = Header(default=None),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> ActorContext:
     """Accept either `interviewerAuth` (Bearer JWT) or `collabTokenAuth` (short-lived token)."""
     token = _extract_bearer_token(authorization)
@@ -94,7 +94,7 @@ def require_actor(
 def require_collab_credentials(
     authorization: Optional[str] = Header(default=None),
     token_query: Optional[str] = Query(default=None, alias="token"),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> CollabCredentials:
     """Enforce `collabTokenAuth` (Bearer header or `?token=` query parameter)."""
     token = _extract_bearer_token(authorization) or (token_query.strip() if token_query else None)

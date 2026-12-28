@@ -5,7 +5,7 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 
 from app.auth.security import create_access_token
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 from app.store.seed import (
     DEMO_OWNER_EMAIL,
     DEMO_OWNER_ID,
@@ -15,9 +15,10 @@ from app.store.seed import (
 
 
 def test_seeded_owner_password_is_bcrypt_hashed_and_not_leaked(
-    client: TestClient, store: InMemoryStore
+    client: TestClient, store: DatabaseStore
 ) -> None:
-    stored_hash = store.password_hashes[DEMO_OWNER_ID]
+    stored_hash = store.get_password_hash(DEMO_OWNER_ID)
+    assert stored_hash is not None
     assert stored_hash != DEMO_OWNER_PASSWORD
     assert stored_hash.startswith("$2")
 
@@ -51,7 +52,7 @@ def test_login_rejects_wrong_password_and_unknown_email(client: TestClient) -> N
 
 
 def test_register_hashes_password_and_prevents_duplicates(
-    client: TestClient, store: InMemoryStore
+    client: TestClient, store: DatabaseStore
 ) -> None:
     resp = client.post(
         "/api/v1/auth/register",
@@ -65,8 +66,10 @@ def test_register_hashes_password_and_prevents_duplicates(
     data = resp.json()
     uid = data["user"]["id"]
     assert data["user"]["display_name"] == "Jordan Lee"
-    assert store.password_hashes[uid].startswith("$2")
-    assert store.password_hashes[uid] != "StrongPassword123!"
+    stored_hash = store.get_password_hash(uid)
+    assert stored_hash is not None
+    assert stored_hash.startswith("$2")
+    assert stored_hash != "StrongPassword123!"
 
     # Subsequent login with the registered password succeeds
     login_resp = client.post(

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Response, status
 
 from app.auth.dependencies import ActorContext, get_store, require_actor, require_interviewer
 from app.models.domain import Participant, User
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 
 router = APIRouter(prefix="/api/v1/sessions/{sessionId}/participants", tags=["Participants"])
 
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/v1/sessions/{sessionId}/participants", tags=["Pa
 def list_participants(
     sessionId: str,
     actor: ActorContext = Depends(require_actor),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> List[Participant]:
     return store.list_participants(
         session_id=sessionId,
@@ -34,7 +34,7 @@ async def remove_participant(
     sessionId: str,
     participantId: str,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> Response:
     await store.remove_participant(current_user.id, sessionId, participantId)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

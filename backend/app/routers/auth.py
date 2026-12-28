@@ -11,7 +11,7 @@ from app.models.schemas import (
     MagicLinkSignInRequest,
     RegisterRequest,
 )
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
@@ -24,7 +24,7 @@ def get_current_user(current_user: User = Depends(require_interviewer)) -> User:
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def register(
     body: RegisterRequest,
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> AuthResponse:
     user = store.register_user(
         email=str(body.email),
@@ -38,7 +38,7 @@ def register(
 @router.post("/login", response_model=AuthResponse)
 def login(
     body: LoginRequest,
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> AuthResponse:
     user = store.authenticate_user(email=str(body.email), password=body.password)
     token = create_access_token(user_id=user.id, email=str(user.email))
@@ -48,7 +48,7 @@ def login(
 @router.post("/magic-link", response_model=AuthResponse)
 def sign_in_with_magic_link(
     body: MagicLinkSignInRequest,
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> AuthResponse:
     user = store.sign_in_with_magic_link(
         email=str(body.email),

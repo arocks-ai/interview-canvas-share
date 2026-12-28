@@ -1,4 +1,21 @@
-from app.store.memory import InMemoryStore, RoomManager, apply_operation_to_state, sanitize_text
+from app.store.database import (
+    DEFAULT_DATABASE_URL,
+    AuditEventORM,
+    Base,
+    CanvasOperationORM,
+    CanvasSnapshotORM,
+    CollabTokenORM,
+    GuestLinkORM,
+    InterviewSessionORM,
+    ParticipantORM,
+    UserORM,
+    build_engine_kwargs,
+    create_db_engine,
+    get_database_url,
+    init_db,
+    normalize_database_url,
+)
+from app.store.rooms import RoomManager
 from app.store.seed import (
     DEMO_OWNER_EMAIL,
     DEMO_OWNER_ID,
@@ -7,16 +24,32 @@ from app.store.seed import (
     DEMO_SHORTENER_SESSION_ID,
     DEMO_VIDEO_SESSION_ID,
 )
+from app.store.sqlalchemy_store import DatabaseStore, apply_operation_to_state, sanitize_text
 
 __all__ = [
+    "AuditEventORM",
+    "Base",
+    "CanvasOperationORM",
+    "CanvasSnapshotORM",
+    "CollabTokenORM",
+    "DEFAULT_DATABASE_URL",
     "DEMO_OWNER_EMAIL",
     "DEMO_OWNER_ID",
     "DEMO_OWNER_NAME",
     "DEMO_OWNER_PASSWORD",
     "DEMO_SHORTENER_SESSION_ID",
     "DEMO_VIDEO_SESSION_ID",
-    "InMemoryStore",
+    "DatabaseStore",
+    "GuestLinkORM",
+    "InterviewSessionORM",
+    "ParticipantORM",
     "RoomManager",
+    "UserORM",
     "apply_operation_to_state",
+    "build_engine_kwargs",
+    "create_db_engine",
+    "get_database_url",
+    "init_db",
+    "normalize_database_url",
     "sanitize_text",
 ]

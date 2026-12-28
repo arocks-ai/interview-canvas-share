@@ -47,6 +47,18 @@ Create a Makefile so I can easily run it.
 
 
 
-connect front-end with backend
+connect front-end with backend (still uses in-memory DB)
 -------------------------------
 Switch the frontend to use the real backend client. 
+
+
+
+
+Swith in-memory with file based DB
+------------------------------------------
+- Postgres will be used later
+- SQLAlchemy is ORM kind of framework and migration from SQLite to postgres makes easily
+
+Replace the in-memory store with a database. Configure to use SQLite and SQLAlchemy.
+Use an environment variable to configure which DB the server should connect to.
+Make it database-agnostic - later we will add support for other databases (e.g. Postgres).

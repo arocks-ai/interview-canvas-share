@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
-from app.store.memory import InMemoryStore
+from app.store.database import GuestLinkORM
+from app.store.sqlalchemy_store import DatabaseStore
 from tests.conftest import make_node
 
 
@@ -82,7 +83,7 @@ def test_guest_link_creation_inspection_join_and_revocation(
 
 
 def test_guest_link_rotation_max_uses_expiry_and_capacity(
-    client: TestClient, owner_headers: dict[str, str], store: InMemoryStore
+    client: TestClient, owner_headers: dict[str, str], store: DatabaseStore
 ) -> None:
     session = client.post(
         "/api/v1/sessions",
@@ -149,9 +150,11 @@ def test_guest_link_rotation_max_uses_expiry_and_capacity(
         json={"expires_in_minutes": 10},
     ).json()
     past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
-    store.links[link4["link"]["id"]] = store.links[link4["link"]["id"]].model_copy(
-        update={"expires_at": past}
-    )
+    with store.session_factory() as db:
+        row = db.get(GuestLinkORM, link4["link"]["id"])
+        assert row is not None
+        row.expires_at = past
+        db.commit()
     exp = client.post(
         f"/api/v1/guest-links/{link4['raw_token']}/join",
         json={"display_name": "Late"},

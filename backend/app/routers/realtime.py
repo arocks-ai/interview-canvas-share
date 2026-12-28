@@ -14,7 +14,7 @@ from app.models.domain import (
     RoomJoinedEvent,
     SocketErrorEvent,
 )
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["Realtime"])
 
@@ -35,7 +35,7 @@ def _extract_ws_token(websocket: WebSocket) -> Optional[str]:
 
 @router.websocket("/{sessionId}/realtime")
 async def connect_realtime(websocket: WebSocket, sessionId: str) -> None:
-    store: InMemoryStore = websocket.app.state.store
+    store: DatabaseStore = websocket.app.state.store
     token = _extract_ws_token(websocket)
     if not token:
         await websocket.close(code=4401, reason="UNAUTHORIZED_SOCKET: Missing collaboration token.")
@@ -50,8 +50,8 @@ async def connect_realtime(websocket: WebSocket, sessionId: str) -> None:
         await websocket.close(code=4403, reason="FORBIDDEN: Token is not authorized for this session.")
         return
 
-    participant = store.participants.get(creds.participant_id)
-    if participant is None or participant.left_at is not None or sessionId not in store.sessions:
+    participant = store.get_active_participant(sessionId, creds.participant_id)
+    if participant is None or not store.session_exists(sessionId):
         await websocket.close(code=4403, reason="FORBIDDEN: Participant is no longer active in this session.")
         return
 

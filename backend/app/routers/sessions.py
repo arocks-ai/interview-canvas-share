@@ -12,7 +12,7 @@ from app.models.schemas import (
     SessionSummary,
     UpdateSessionRequest,
 )
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
 
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
 def create_session(
     body: CreateSessionRequest,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> InterviewSession:
     return store.create_session(current_user.id, body)
 
@@ -29,7 +29,7 @@ def create_session(
 @router.get("", response_model=List[SessionSummary])
 def list_sessions(
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> List[SessionSummary]:
     return store.list_sessions(current_user.id)
 
@@ -38,7 +38,7 @@ def list_sessions(
 def get_session(
     sessionId: str,
     actor: ActorContext = Depends(require_actor),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> InterviewSession:
     return store.get_session(
         session_id=sessionId,
@@ -53,7 +53,7 @@ async def update_session(
     sessionId: str,
     body: UpdateSessionRequest,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> InterviewSession:
     return await store.update_session(current_user.id, sessionId, body)
 
@@ -62,7 +62,7 @@ async def update_session(
 def start_session(
     sessionId: str,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> InterviewSession:
     return store.start_session(current_user.id, sessionId)
 
@@ -71,7 +71,7 @@ def start_session(
 async def end_session(
     sessionId: str,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> EndSessionResponse:
     return await store.end_session(current_user.id, sessionId)
 
@@ -80,7 +80,7 @@ async def end_session(
 def duplicate_session(
     sessionId: str,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> InterviewSession:
     return store.duplicate_session(current_user.id, sessionId)
 
@@ -89,6 +89,6 @@ def duplicate_session(
 def archive_session(
     sessionId: str,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> InterviewSession:
     return store.archive_session(current_user.id, sessionId)

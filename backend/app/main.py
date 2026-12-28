@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import os
-from typing import Optional
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -12,17 +13,34 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.errors import APIError
 from app.models.domain import ErrorResponse
 from app.routers import auth, canvas, guest_links, participants, realtime, sessions
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 
 
-def create_app(store: Optional[InMemoryStore] = None) -> FastAPI:
+def create_app(
+    store: Optional[DatabaseStore] = None,
+    *,
+    database_url: Optional[str] = None,
+    seed: bool = True,
+) -> FastAPI:
+    owned_store = store is None
+    active_store = store if store is not None else DatabaseStore(database_url=database_url, seed=seed)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if owned_store:
+                active_store.dispose()
+
     app = FastAPI(
         title="SysDesignLive Backend API",
         version="1.0.0",
         description="Collaborative System Design Interview Canvas Backend",
+        lifespan=lifespan,
     )
 
-    app.state.store = store if store is not None else InMemoryStore(seed=True)
+    app.state.store = active_store
 
     cors_origins_env = os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     allowed_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()]

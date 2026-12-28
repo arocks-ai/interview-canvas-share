@@ -13,7 +13,7 @@ from app.models.schemas import (
     JoinGuestLinkRequest,
     JoinGuestLinkResponse,
 )
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 
 router = APIRouter(prefix="/api/v1", tags=["Guest Links"])
 
@@ -27,7 +27,7 @@ def create_guest_link(
     sessionId: str,
     body: Optional[CreateGuestLinkRequest] = Body(default=None),
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> GuestLinkCreated:
     return store.create_guest_link(current_user.id, sessionId, body)
 
@@ -41,7 +41,7 @@ def revoke_guest_link(
     sessionId: str,
     linkId: str,
     current_user: User = Depends(require_interviewer),
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> Response:
     store.revoke_guest_link(current_user.id, sessionId, linkId)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -50,7 +50,7 @@ def revoke_guest_link(
 @router.get("/guest-links/{token}", response_model=GuestTokenInspection)
 def inspect_guest_token(
     token: str,
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> GuestTokenInspection:
     return store.inspect_guest_token(token)
 
@@ -63,6 +63,6 @@ def inspect_guest_token(
 def join_with_guest_token(
     token: str,
     body: JoinGuestLinkRequest,
-    store: InMemoryStore = Depends(get_store),
+    store: DatabaseStore = Depends(get_store),
 ) -> JoinGuestLinkResponse:
     return store.join_with_guest_token(token, body.display_name)

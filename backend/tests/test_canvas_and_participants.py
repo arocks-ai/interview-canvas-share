@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from app.store.memory import InMemoryStore
+from app.store.sqlalchemy_store import DatabaseStore
 from tests.conftest import make_node
 
 
@@ -139,7 +139,7 @@ def test_canvas_convergence_idempotency_locks_and_ended_readonly(
 
 
 def test_observer_readonly_periodic_snapshots_participants_and_audit(
-    client: TestClient, owner_headers: dict[str, str], store: InMemoryStore
+    client: TestClient, owner_headers: dict[str, str], store: DatabaseStore
 ) -> None:
     session = client.post(
         "/api/v1/sessions",
@@ -209,7 +209,8 @@ def test_observer_readonly_periodic_snapshots_participants_and_audit(
             },
         )
         assert r.status_code == 200
-    assert store.snapshots[sid][-1].operation_cursor == 25
+    latest_snapshot, _, _ = store.compute_current_state(sid)
+    assert latest_snapshot.operation_cursor == 25
 
     # Owner clears canvas -> creates pre-clear snapshot and records canvas_cleared audit event
     clear_r = client.post(
