@@ -8,7 +8,9 @@ from typing import List, Optional
 from dotenv import load_dotenv
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = BACKEND_DIR.parent
 DEFAULT_ENV_FILE = ".env"
+DEFAULT_FRONTEND_DIST_DIR = REPO_ROOT / "frontend" / "dist"
 
 DEFAULT_DATABASE_URL = "sqlite:///./sysdesign_live.db"
 DEFAULT_JWT_SECRET = "dev-insecure-secret-change-in-production-32b"
@@ -63,12 +65,15 @@ class Settings:
     bcrypt_rounds: int
     cors_origins: List[str]
     join_base_url: str
+    frontend_dist_dir: Path
 
 
 def get_settings() -> Settings:
     raw_db_url = os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
     cors_raw = os.environ.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
     cors_origins = [origin.strip() for origin in cors_raw.split(",") if origin.strip()]
+    raw_dist = os.environ.get("FRONTEND_DIST_DIR")
+    frontend_dist_dir = Path(raw_dist) if raw_dist else DEFAULT_FRONTEND_DIST_DIR
 
     return Settings(
         database_url=normalize_database_url(raw_db_url),
@@ -79,6 +84,7 @@ def get_settings() -> Settings:
         bcrypt_rounds=int(os.environ.get("SYSDESIGN_BCRYPT_ROUNDS", "12")),
         cors_origins=cors_origins,
         join_base_url=(os.environ.get("SYSDESIGN_JOIN_BASE_URL") or DEFAULT_JOIN_BASE_URL).rstrip("/"),
+        frontend_dist_dir=frontend_dist_dir,
     )
 
 

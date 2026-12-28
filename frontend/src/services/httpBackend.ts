@@ -414,7 +414,10 @@ export class HttpBackendService implements IBackendService {
 
     if (typeof globalThis.location !== 'undefined') {
       const proto = globalThis.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      return `${proto}//${globalThis.location.host}${path}`;
+      const hostname =
+        globalThis.location.hostname === '0.0.0.0' ? '127.0.0.1' : globalThis.location.hostname;
+      const port = globalThis.location.port ? `:${globalThis.location.port}` : '';
+      return `${proto}//${hostname}${port}${path}`;
     }
 
     return `ws://localhost:8000${path}`;

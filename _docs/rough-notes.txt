@@ -95,3 +95,10 @@ Make it database-agnostic - later we will add support for other databases (e.g. 
 =============================
 =  Deploy the application   =
 =============================
+
+Create docker file
+--------------------
+Create a Dockerfile that builds the frontend with Node, then builds a Python image with the backend and the frontend static files.
+Backend should serve the frontend like before.  
+
+

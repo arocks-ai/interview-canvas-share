@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncIterator, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import get_settings
@@ -21,6 +23,7 @@ def create_app(
     *,
     database_url: Optional[str] = None,
     seed: bool = True,
+    static_dir: Optional[Path | str] = None,
 ) -> FastAPI:
     owned_store = store is None
     active_store = store if store is not None else DatabaseStore(database_url=database_url, seed=seed)
@@ -93,6 +96,27 @@ def create_app(
     @app.get("/health", tags=["Health"])
     def healthcheck() -> dict[str, str]:
         return {"status": "ok"}
+
+    # Mount built frontend static bundle (SPA) if present
+    resolved_static = Path(static_dir) if static_dir is not None else settings.frontend_dist_dir
+    if resolved_static.is_dir() and (resolved_static / "index.html").is_file():
+        static_root = resolved_static.resolve()
+        index_html = static_root / "index.html"
+        assets_dir = static_root / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="frontend-assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str) -> FileResponse:
+            if full_path == "api" or full_path.startswith("api/"):
+                raise APIError(404, "NOT_FOUND", "API endpoint not found.")
+
+            if full_path:
+                candidate = (static_root / full_path).resolve()
+                if candidate.is_relative_to(static_root) and candidate.is_file():
+                    return FileResponse(candidate)
+
+            return FileResponse(index_html)
 
     return app
 

@@ -4,11 +4,18 @@ import { CandidateLobby } from './components/CandidateLobby';
 import { DashboardView } from './components/DashboardView';
 import { WorkspaceView } from './components/WorkspaceView';
 import { getBackendService } from './services/backend';
-import type { CollabCredentials, InterviewSession, User } from './types/domain';
+import { applyOperationToState } from './services/mockBackend';
+import type { CanvasState, CollabCredentials, InterviewSession, User } from './types/domain';
 
 type RouteState =
   | { view: 'dashboard' }
-  | { view: 'workspace'; session: InterviewSession; credentials: CollabCredentials; actorId: string }
+  | {
+      view: 'workspace';
+      session: InterviewSession;
+      credentials: CollabCredentials;
+      actorId: string;
+      initialCanvas?: CanvasState;
+    }
   | { view: 'lobby'; token: string };
 
 function getInitialRoute(): RouteState {
@@ -42,8 +49,12 @@ export const App: React.FC = () => {
     if (!user) return;
     const backend = getBackendService();
     const session = await backend.getSession(user.id, sessionId);
-    const { credentials } = await backend.getCanvasAccess(user.id, sessionId);
-    setRoute({ view: 'workspace', session, credentials, actorId: user.id });
+    const { snapshot, operations, credentials } = await backend.getCanvasAccess(user.id, sessionId);
+    let initialCanvas = snapshot.state;
+    for (const op of operations) {
+      initialCanvas = applyOperationToState(initialCanvas, op.payload);
+    }
+    setRoute({ view: 'workspace', session, credentials, actorId: user.id, initialCanvas });
   };
 
   const handleSignOut = () => {
@@ -80,6 +91,7 @@ export const App: React.FC = () => {
         session={route.session}
         credentials={route.credentials}
         actorId={route.actorId}
+        initialCanvas={route.initialCanvas}
         onBackToDashboard={() => setRoute({ view: 'dashboard' })}
         onOpenGuestLink={(token) => setRoute({ view: 'lobby', token })}
       />

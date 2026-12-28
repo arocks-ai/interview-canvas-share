@@ -201,4 +201,50 @@ describe('HttpBackendService', () => {
     conn.disconnect();
     expect(fakeWs.close).toHaveBeenCalled();
   });
+
+  it('rewrites 0.0.0.0 browser location to 127.0.0.1 for WebSocket connections', () => {
+    let capturedUrl = '';
+    const originalLocation = globalThis.location;
+    Object.defineProperty(globalThis, 'location', {
+      configurable: true,
+      value: { protocol: 'http:', hostname: '0.0.0.0', port: '8001', host: '0.0.0.0:8001' },
+    });
+
+    try {
+      const svc = new HttpBackendService({
+        baseUrl: '',
+        webSocketFactory: (url) => {
+          capturedUrl = url;
+          return {
+            readyState: 1,
+            onmessage: null,
+            onerror: null,
+            send: vi.fn(),
+            close: vi.fn(),
+          } as unknown as WebSocket;
+        },
+        persistToken: false,
+      });
+
+      const conn = svc.connectRealtime(
+        {
+          session_id: 'ses_demo_video',
+          participant_id: 'part_1',
+          role: 'owner',
+          short_lived_token: 'ctok_abc',
+          expires_at: '2026-01-01T01:00:00Z',
+        },
+        () => {}
+      );
+      expect(capturedUrl).toBe(
+        'ws://127.0.0.1:8001/api/v1/sessions/ses_demo_video/realtime?token=ctok_abc'
+      );
+      conn.disconnect();
+    } finally {
+      Object.defineProperty(globalThis, 'location', {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
 });

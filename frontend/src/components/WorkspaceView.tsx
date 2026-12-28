@@ -2,13 +2,14 @@ import React, { useState } from 'react';
 import { PALETTE_CATEGORIES, PALETTE_ITEMS, type PaletteItem } from '../data/palette';
 import { getBackendService } from '../services/backend';
 import { useCollabSession } from '../state/useCollabSession';
-import type { CollabCredentials, InterviewSession, ToolType } from '../types/domain';
+import type { CanvasState, CollabCredentials, InterviewSession, ToolType } from '../types/domain';
 import { CanvasBoard } from './CanvasBoard';
 
 interface WorkspaceViewProps {
   session: InterviewSession;
   credentials: CollabCredentials;
   actorId: string;
+  initialCanvas?: CanvasState;
   onBackToDashboard: () => void;
   onOpenGuestLink: (token: string) => void;
 }
@@ -17,6 +18,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   session: initialSession,
   credentials,
   actorId,
+  initialCanvas,
   onBackToDashboard,
   onOpenGuestLink,
 }) => {
@@ -30,7 +32,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [shareToken, setShareToken] = useState<string | null>(null);
   const [shareLinkId, setShareLinkId] = useState<string | null>(null);
 
-  const collab = useCollabSession(credentials);
+  const collab = useCollabSession(credentials, initialCanvas);
   const isOwner = credentials.role === 'owner';
   const canEdit =
     !collab.sessionEnded &&

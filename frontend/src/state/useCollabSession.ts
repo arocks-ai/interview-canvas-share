@@ -19,13 +19,18 @@ interface HistoryEntry {
   inverse: CanvasOpPayload;
 }
 
-export function useCollabSession(credentials: CollabCredentials | null) {
-  const [canvas, setCanvas] = useState<CanvasState>({
-    schema_version: 1,
-    nodes: {},
-    connectors: {},
-    strokes: {},
-  });
+export function useCollabSession(
+  credentials: CollabCredentials | null,
+  initialCanvas?: CanvasState
+) {
+  const [canvas, setCanvas] = useState<CanvasState>(
+    initialCanvas ?? {
+      schema_version: 1,
+      nodes: {},
+      connectors: {},
+      strokes: {},
+    }
+  );
   const [presence, setPresence] = useState<PresenceState[]>([]);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connected');
   const [editingEnabled, setEditingEnabled] = useState(true);
@@ -75,6 +80,21 @@ export function useCollabSession(credentials: CollabCredentials | null) {
         }
         case 'error': {
           setErrorBanner(event.message);
+          if (event.code === 'SOCKET_ERROR') {
+            setConnectionStatus('offline');
+            void backend
+              .getCanvasAccess(credentials.participant_id, credentials.session_id)
+              .then(({ snapshot, operations }) => {
+                let authoritative = snapshot.state;
+                for (const op of operations) {
+                  authoritative = applyOperationToState(authoritative, op.payload);
+                }
+                setCanvas(authoritative);
+              })
+              .catch(() => {
+                // Keep existing error banner if fallback also fails
+              });
+          }
           break;
         }
       }
