@@ -137,6 +137,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             <>
               {shareToken ? (
                 <>
+                  <button
+                    onClick={() => {
+                      const joinUrl = `${window.location.origin}/join/${shareToken}`;
+                      void navigator.clipboard?.writeText(joinUrl);
+                    }}
+                    title="Copy shareable candidate invite URL"
+                  >
+                    Copy Invite Link
+                  </button>
                   <button onClick={() => onOpenGuestLink(shareToken)}>Preview Candidate Lobby</button>
                   <button onClick={handleRevokeLink}>Revoke Link</button>
                 </>

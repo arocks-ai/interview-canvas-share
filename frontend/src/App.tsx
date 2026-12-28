@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AuthView } from './components/AuthView';
 import { CandidateLobby } from './components/CandidateLobby';
 import { DashboardView } from './components/DashboardView';
 import { WorkspaceView } from './components/WorkspaceView';
@@ -10,21 +11,45 @@ type RouteState =
   | { view: 'workspace'; session: InterviewSession; credentials: CollabCredentials; actorId: string }
   | { view: 'lobby'; token: string };
 
+function getInitialRoute(): RouteState {
+  if (typeof window !== 'undefined') {
+    const match = window.location.pathname.match(/^\/join\/([^/]+)\/?$/);
+    if (match?.[1]) {
+      return { view: 'lobby', token: decodeURIComponent(match[1]) };
+    }
+    const queryToken = new URLSearchParams(window.location.search).get('join');
+    if (queryToken) {
+      return { view: 'lobby', token: queryToken };
+    }
+  }
+  return { view: 'dashboard' };
+}
+
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
-  const [route, setRoute] = useState<RouteState>({ view: 'dashboard' });
+  const [authChecked, setAuthChecked] = useState(false);
+  const [route, setRoute] = useState<RouteState>(getInitialRoute);
 
   useEffect(() => {
-    void getBackendService().getCurrentUser().then(setUser);
+    void getBackendService()
+      .getCurrentUser()
+      .then((u) => setUser(u))
+      .catch(() => setUser(null))
+      .finally(() => setAuthChecked(true));
   }, []);
 
-  if (!user) return <div style={{ padding: 32 }}>Loading SysDesignLive…</div>;
-
   const openOwnerSession = async (sessionId: string) => {
+    if (!user) return;
     const backend = getBackendService();
     const session = await backend.getSession(user.id, sessionId);
     const { credentials } = await backend.getCanvasAccess(user.id, sessionId);
     setRoute({ view: 'workspace', session, credentials, actorId: user.id });
+  };
+
+  const handleSignOut = () => {
+    getBackendService().signOut?.();
+    setUser(null);
+    setRoute({ view: 'dashboard' });
   };
 
   if (route.view === 'lobby') {
@@ -39,7 +64,12 @@ export const App: React.FC = () => {
             actorId: credentials.participant_id,
           })
         }
-        onCancel={() => setRoute({ view: 'dashboard' })}
+        onCancel={() => {
+          if (typeof window !== 'undefined' && window.location.pathname.startsWith('/join/')) {
+            window.history.replaceState({}, '', '/');
+          }
+          setRoute({ view: 'dashboard' });
+        }}
       />
     );
   }
@@ -56,7 +86,21 @@ export const App: React.FC = () => {
     );
   }
 
-  return <DashboardView user={user} onOpenSession={openOwnerSession} />;
+  if (!authChecked) {
+    return <div style={{ padding: 32, fontFamily: 'Inter, sans-serif' }}>Loading SysDesignLive…</div>;
+  }
+
+  if (!user) {
+    return <AuthView onAuthenticated={(u) => setUser(u)} />;
+  }
+
+  return (
+    <DashboardView
+      user={user}
+      onOpenSession={openOwnerSession}
+      onSignOut={handleSignOut}
+    />
+  );
 };
 
 export default App;

@@ -11,7 +11,7 @@ import type {
   ServerSocketEvent,
   User,
 } from '../types/domain';
-import { MockBackendService } from './mockBackend';
+import { HttpBackendService } from './httpBackend';
 
 export interface CreateSessionInput {
   title: string;
@@ -50,7 +50,10 @@ export interface RealtimeConnection {
 export interface IBackendService {
   // Authentication
   getCurrentUser(): Promise<User>;
+  login?(email: string, password: string): Promise<User>;
+  register?(email: string, password: string, displayName?: string): Promise<User>;
   signInWithMagicLink(email: string, displayName?: string): Promise<User>;
+  signOut?(): void;
 
   // Sessions (Section 12 REST API)
   createSession(actorId: string, input: CreateSessionInput): Promise<InterviewSession>;
@@ -117,7 +120,7 @@ let singleton: IBackendService | null = null;
 
 export function getBackendService(): IBackendService {
   if (!singleton) {
-    singleton = new MockBackendService();
+    singleton = new HttpBackendService();
   }
   return singleton;
 }

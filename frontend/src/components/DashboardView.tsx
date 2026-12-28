@@ -5,9 +5,10 @@ import type { User } from '../types/domain';
 interface DashboardViewProps {
   user: User;
   onOpenSession: (sessionId: string) => void;
+  onSignOut?: () => void;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ user, onOpenSession }) => {
+export const DashboardView: React.FC<DashboardViewProps> = ({ user, onOpenSession, onSignOut }) => {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -36,8 +37,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ user, onOpenSessio
 
   return (
     <div style={{ maxWidth: 960, margin: '32px auto', padding: '0 16px', fontFamily: 'Inter, sans-serif' }}>
-      <h1>SysDesignLive — Interviewer Dashboard</h1>
-      <p style={{ color: '#475569' }}>Signed in as {user.display_name} ({user.email})</p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div>
+          <h1 style={{ marginBottom: 4 }}>SysDesignLive — Interviewer Dashboard</h1>
+          <p style={{ color: '#475569', marginTop: 0 }}>Signed in as {user.display_name} ({user.email})</p>
+        </div>
+        {onSignOut && <button onClick={onSignOut}>Sign Out</button>}
+      </div>
 
       <form
         onSubmit={handleCreate}

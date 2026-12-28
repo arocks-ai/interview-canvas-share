@@ -29,3 +29,24 @@ uv run pytest -v
 run backend application
 -----------------
 Create a Makefile so I can easily run it.
+
+
+  Targets
+
+   Command                                                                   │ Action
+  ───────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────
+   make / make help                                                          │ List all available targets
+   make dev                                                                  │ Run FastAPI backend (:8000) and Vite frontend (:5173) together
+   make backend                                                              │ Start FastAPI backend with reload (BACKEND_PORT=8000 overridable)
+   make frontend                                                             │ Start Vite frontend dev server
+   make install                                                              │ Sync backend deps (uv sync) and install frontend deps (npm install)
+   make test                                                                 │ Run both test-backend (pytest) and test-frontend (Vitest)
+   make test-backend                                                         │ Run backend pytest suite
+   make test-frontend                                                        │ Run frontend Vitest suite
+   make build                                                                │ Type-check and build frontend production bundle
+
+
+
+connect front-end with backend
+-------------------------------
+Switch the frontend to use the real backend client. 
