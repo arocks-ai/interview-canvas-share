@@ -1,0 +1,1822 @@
+openapi: 3.0.3
+info:
+  title: SysDesignLive Backend API
+  version: 1.0.0
+  description: |
+    Backend REST and Real-time Collaboration API specification derived from the
+    SysDesignLive frontend client (`frontend/src/services/backend.ts`,
+    `frontend/src/services/mockBackend.ts`, `frontend/src/types/domain.ts`, and
+    `frontend/src/state/useCollabSession.ts`).
+
+    ## Authentication Model
+    The backend supports two authentication scopes:
+
+    1. **`interviewerAuth` (Bearer JWT)** — Issued to authenticated interviewers via
+       `POST /api/v1/auth/magic-link`. Required for account endpoints, session creation,
+       listing owned sessions, and all owner-only session controls (start, end, update,
+       duplicate, archive, guest-link creation/revocation, participant removal, audit log).
+    2. **`collabTokenAuth` (Short-lived Collaboration Bearer Token)** — The
+       `CollabCredentials.short_lived_token` (1-hour TTL) issued either to a guest upon
+       `POST /api/v1/guest-links/{token}/join` or to an authenticated owner/participant via
+       `GET /api/v1/sessions/{sessionId}/canvas-access`. Grants session-scoped access to
+       participant endpoints (`GET /sessions/{sessionId}`, participants list, canvas access,
+       canvas export, canvas operations, and the real-time WebSocket room).
+
+    Public endpoints (`POST /api/v1/auth/magic-link`, `GET /api/v1/guest-links/{token}`,
+    `POST /api/v1/guest-links/{token}/join`) declare `security: []`.
+
+    ## Authorization & Isolation Invariants
+    - Guest participants are strictly isolated to the `session_id` bound to their
+      `CollabCredentials`; accessing any other session returns `403 FORBIDDEN`.
+    - Only the session owner (`owner_user_id`) can mutate session metadata/state, toggle
+      `candidate_editing_enabled`, manage guest links, remove participants, clear the
+      canvas, or read audit events.
+    - When `candidate_editing_enabled` is `false`, `candidate` edits are rejected
+      server-side with `403 EDITING_LOCKED` while `owner` edits remain allowed.
+    - `observer` participants are always read-only (`403 READ_ONLY`).
+    - Sessions in `ended` or `archived` state are read-only for all participants
+      (`409 SESSION_ENDED`).
+    - Revoking a guest link prevents new joins (`410 LINK_REVOKED`) without disconnecting
+      already-joined active participants.
+
+servers:
+  - url: https://api.sysdesign.live
+    description: Production API server
+  - url: http://localhost:8000
+    description: Local development server
+
+tags:
+  - name: Auth
+    description: Interviewer authentication and current user profile
+  - name: Sessions
+    description: Interview session lifecycle and owner controls
+  - name: Guest Links
+    description: High-entropy invite links and candidate lobby join flow
+  - name: Participants
+    description: Active session participant roster and moderation
+  - name: Canvas
+    description: Canvas snapshots, operation submission, export, and audit trail
+  - name: Realtime
+    description: WebSocket collaboration gateway (protocol v1)
+
+paths:
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Get currently authenticated interviewer
+      description: Maps to `IBackendService.getCurrentUser()`.
+      security:
+        - interviewerAuth: []
+      responses:
+        '200':
+          description: Authenticated user profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/v1/auth/magic-link:
+    post:
+      tags: [Auth]
+      operationId: signInWithMagicLink
+      summary: Sign in or register an interviewer via magic link
+      description: |
+        Maps to `IBackendService.signInWithMagicLink(email, displayName?)`.
+        Public endpoint. Returns the existing user for `email` or creates a new user
+        record, along with an interviewer bearer token for subsequent authenticated calls.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MagicLinkSignInRequest'
+      responses:
+        '200':
+          description: Authenticated user and access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+
+  /api/v1/sessions:
+    post:
+      tags: [Sessions]
+      operationId: createSession
+      summary: Create a new interview session
+      description: |
+        Maps to `IBackendService.createSession(actorId, input)`.
+        Creates the session in `draft` state with `candidate_editing_enabled: true`,
+        registers the owner as an active `owner` participant, creates initial snapshot
+        (blank or `video-streaming` template) at `operation_cursor: 0`, and records a
+        `session_created` audit event.
+      security:
+        - interviewerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+      responses:
+        '201':
+          description: Newly created interview session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+    get:
+      tags: [Sessions]
+      operationId: listSessions
+      summary: List sessions owned by the authenticated interviewer
+      description: |
+        Maps to `IBackendService.listSessions(actorId)`.
+        Returns sessions owned by the authenticated interviewer sorted by `updated_at`
+        descending, enriched with active `participant_names` and current non-revoked
+        `active_link`.
+      security:
+        - interviewerAuth: []
+      responses:
+        '200':
+          description: List of owned session summaries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SessionSummary'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/v1/sessions/{sessionId}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    get:
+      tags: [Sessions]
+      operationId: getSession
+      summary: Get interview session metadata
+      description: |
+        Maps to `IBackendService.getSession(actorId, sessionId)`.
+        Accessible by the session owner (`interviewerAuth`) or an active participant of
+        this exact session (`collabTokenAuth`). Accessing another session returns
+        `403 FORBIDDEN`.
+      security:
+        - interviewerAuth: []
+        - collabTokenAuth: []
+      responses:
+        '200':
+          description: Interview session details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+    patch:
+      tags: [Sessions]
+      operationId: updateSession
+      summary: Update session properties or toggle candidate editing lock
+      description: |
+        Maps to `IBackendService.updateSession(actorId, sessionId, patch)`.
+        Owner-only. If `candidate_editing_enabled` changes, records a `permission_changed`
+        audit event and broadcasts a `permission_changed` WebSocket event to all connected
+        participants in the room.
+      security:
+        - interviewerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSessionRequest'
+      responses:
+        '200':
+          description: Updated interview session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/start:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    post:
+      tags: [Sessions]
+      operationId: startSession
+      summary: Transition a session to live state
+      description: |
+        Maps to `IBackendService.startSession(actorId, sessionId)`.
+        Owner-only. Sets `state` to `live`, sets `started_at` (if unset), updates
+        `updated_at`, and records a `session_started` audit event.
+      security:
+        - interviewerAuth: []
+      responses:
+        '200':
+          description: Session transitioned to `live`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/end:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    post:
+      tags: [Sessions]
+      operationId: endSession
+      summary: End an interview session and persist a final canvas snapshot
+      description: |
+        Maps to `IBackendService.endSession(actorId, sessionId)`.
+        Owner-only. Sets `state` to `ended`, sets `candidate_editing_enabled` to `false`,
+        sets `ended_at`, persists a final `CanvasSnapshot`, records a `session_ended` audit
+        event (with `metadata.snapshot_id`), and broadcasts a `session_ended` WebSocket
+        event containing `final_snapshot`.
+      security:
+        - interviewerAuth: []
+      responses:
+        '200':
+          description: Ended session and its final canvas snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EndSessionResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/duplicate:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    post:
+      tags: [Sessions]
+      operationId: duplicateSession
+      summary: Duplicate an existing session and its current canvas state
+      description: |
+        Maps to `IBackendService.duplicateSession(actorId, sessionId)`.
+        Owner-only. Creates a new `draft` session titled `<source.title> (Copy)` with the
+        source session's prompt, `duration_minutes`, `max_participants`, and a deep copy
+        of the source's current computed `CanvasState` as its initial snapshot.
+      security:
+        - interviewerAuth: []
+      responses:
+        '201':
+          description: Newly created duplicate session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/archive:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    post:
+      tags: [Sessions]
+      operationId: archiveSession
+      summary: Archive an interview session
+      description: |
+        Maps to `IBackendService.archiveSession(actorId, sessionId)`.
+        Owner-only. Transitions `state` to `archived` and updates `updated_at`.
+      security:
+        - interviewerAuth: []
+      responses:
+        '200':
+          description: Archived interview session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterviewSession'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/guest-links:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    post:
+      tags: [Guest Links]
+      operationId: createGuestLink
+      summary: Generate a high-entropy guest invite link for a session
+      description: |
+        Maps to `IBackendService.createGuestLink(actorId, sessionId, options?)`.
+        Owner-only. Generates a >=128-bit random token, stores only its SHA-256 hash in
+        `token_hash`, and returns `raw_token` and shareable `url` exactly once. Unless
+        `rotate_existing` is explicitly `false`, any existing non-revoked guest links for
+        the session are automatically revoked. Records a `link_created` audit event.
+      security:
+        - interviewerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGuestLinkRequest'
+      responses:
+        '201':
+          description: Created guest link with one-time plaintext token and join URL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuestLinkCreated'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/guest-links/{linkId}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/LinkId'
+
+    delete:
+      tags: [Guest Links]
+      operationId: revokeGuestLink
+      summary: Revoke an active guest invite link
+      description: |
+        Maps to `IBackendService.revokeGuestLink(actorId, sessionId, linkId)`.
+        Owner-only. Sets `revoked_at` on the link and records a `link_revoked` audit event.
+        Prevents any future joins using that token without disconnecting already-joined
+        participants.
+      security:
+        - interviewerAuth: []
+      responses:
+        '204':
+          description: Guest link revoked.
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: Session or guest link not found (`SESSION_NOT_FOUND`, `LINK_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/guest-links/{token}:
+    parameters:
+      - $ref: '#/components/parameters/GuestToken'
+
+    get:
+      tags: [Guest Links]
+      operationId: inspectGuestToken
+      summary: Validate a guest invite token for the candidate lobby
+      description: |
+        Maps to `IBackendService.inspectGuestToken(token)`.
+        Public endpoint used by `CandidateLobby` before the guest enters their display
+        name. Returns `200 OK` with `joinable: true` if valid, or `200 OK` with
+        `joinable: false` and a human-readable `reason` if the token is invalid, revoked,
+        expired, maxed out, or the session is ended/archived/full.
+      security: []
+      responses:
+        '200':
+          description: Lobby validation metadata for the invite token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuestTokenInspection'
+
+  /api/v1/guest-links/{token}/join:
+    parameters:
+      - $ref: '#/components/parameters/GuestToken'
+
+    post:
+      tags: [Guest Links]
+      operationId: joinWithGuestToken
+      summary: Join an interview session as a guest participant
+      description: |
+        Maps to `IBackendService.joinWithGuestToken(token, displayName)`.
+        Public endpoint authorized by the high-entropy raw invite token. Validates the
+        token and session capacity, increments `link.use_count`, creates a guest
+        `Participant` with `role: link.role_granted` and an assigned cursor color, and
+        mints short-lived `CollabCredentials` scoped exclusively to the session.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinGuestLinkRequest'
+      responses:
+        '201':
+          description: Guest successfully joined; returns session, participant, and short-lived collaboration credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinGuestLinkResponse'
+        '400':
+          description: Invalid or empty display name (`INVALID_NAME`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Unknown invite token (`INVALID_TOKEN`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Session ended, full, or link reached max uses (`SESSION_ENDED`, `SESSION_FULL`, `LINK_MAX_USES`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '410':
+          description: Link revoked, expired, or session unavailable/archived (`LINK_REVOKED`, `LINK_EXPIRED`, `SESSION_UNAVAILABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/sessions/{sessionId}/participants:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    get:
+      tags: [Participants]
+      operationId: listParticipants
+      summary: List active participants in a session
+      description: |
+        Maps to `IBackendService.listParticipants(actorId, sessionId)`.
+        Accessible by the session owner (`interviewerAuth`) or an active participant of
+        the session (`collabTokenAuth`). Returns participants whose `left_at` is `null`.
+      security:
+        - interviewerAuth: []
+        - collabTokenAuth: []
+      responses:
+        '200':
+          description: Active participants in the session.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Participant'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/participants/{participantId}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/ParticipantId'
+
+    delete:
+      tags: [Participants]
+      operationId: removeParticipant
+      summary: Remove a participant from a session
+      description: |
+        Maps to `IBackendService.removeParticipant(actorId, sessionId, participantId)`.
+        Owner-only. Marks `left_at`, disconnects the participant's active WebSocket
+        subscription, removes them from room presence, and records a `participant_removed`
+        audit event.
+      security:
+        - interviewerAuth: []
+      responses:
+        '204':
+          description: Participant removed from the session.
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          description: Session or participant not found (`SESSION_NOT_FOUND`, `PARTICIPANT_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/sessions/{sessionId}/canvas-access:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    get:
+      tags: [Canvas]
+      operationId: getCanvasAccess
+      summary: Fetch latest canvas snapshot, trailing operations, and collaboration credentials
+      description: |
+        Maps to `IBackendService.getCanvasAccess(actorId, sessionId)`.
+        Accessible by the session owner (`interviewerAuth`) or an active participant
+        (`collabTokenAuth`, e.g., when `useCollabSession` resyncs authoritative canvas
+        state after an operation rejection). Returns the latest `CanvasSnapshot`, all
+        `CanvasOperation` entries with `cursor > snapshot.operation_cursor`, and fresh
+        short-lived `CollabCredentials` (1-hour TTL) for connecting to the real-time gateway.
+      security:
+        - interviewerAuth: []
+        - collabTokenAuth: []
+      responses:
+        '200':
+          description: Latest snapshot, delta operations since snapshot, and collaboration credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvasAccessResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/canvas/operations:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    post:
+      tags: [Canvas]
+      operationId: submitCanvasOperation
+      summary: Submit a canvas mutation operation (HTTP transport / fallback for sendOperation)
+      description: |
+        HTTP counterpart to `RealtimeConnection.sendOperation(clientOperationId, payload)`.
+        Requires active session-scoped `collabTokenAuth`.
+
+        Server-side behavior:
+        - Idempotently deduplicates repeated `client_operation_id` values within the
+          session, returning the previously committed `CanvasOperation`.
+        - Enforces role and session state rules (`READ_ONLY` for observers,
+          `EDITING_LOCKED` for candidates when `candidate_editing_enabled` is false,
+          `SESSION_ENDED` when session is ended/archived, `FORBIDDEN` if non-owner sends
+          `clear_canvas`).
+        - Sanitizes text fields (`node.label` <= 400 chars, `node.description` <= 1000
+          chars, `connector.label` <= 120 chars; escapes `<` and `>`).
+        - Assigns monotonically increasing `cursor`, creates a periodic snapshot every 25
+          operations (and before `clear_canvas`), updates `session.updated_at`, and
+          broadcasts a `document_update` WebSocket event to all connected room subscribers.
+      security:
+        - collabTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitCanvasOperationRequest'
+      responses:
+        '200':
+          description: Committed (or deduplicated existing) canvas operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvasOperation'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          description: Operation forbidden (`FORBIDDEN`, `READ_ONLY`, `EDITING_LOCKED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+        '409':
+          description: Session has ended or is archived (`SESSION_ENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/sessions/{sessionId}/canvas/export:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    get:
+      tags: [Canvas]
+      operationId: exportCanvasJson
+      summary: Export the session's current canvas state as JSON
+      description: |
+        Maps to `IBackendService.exportCanvasJson(actorId, sessionId)`.
+        Accessible by the session owner (`interviewerAuth`) or any active participant
+        (`collabTokenAuth`). Computes the materialized `CanvasState` (latest snapshot plus
+        subsequent operations) and returns it wrapped with export timestamp and session
+        summary.
+      security:
+        - interviewerAuth: []
+        - collabTokenAuth: []
+      responses:
+        '200':
+          description: Exported canvas document JSON.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvasExportResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/audit-events:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    get:
+      tags: [Canvas]
+      operationId: getAuditEvents
+      summary: List audit log events for a session
+      description: |
+        Maps to `IBackendService.getAuditEvents(actorId, sessionId)`.
+        Owner-only. Returns chronological audit records for the session.
+      security:
+        - interviewerAuth: []
+      responses:
+        '200':
+          description: Audit trail events for the session.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditEvent'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/SessionNotFoundError'
+
+  /api/v1/sessions/{sessionId}/realtime:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+
+    get:
+      tags: [Realtime]
+      operationId: connectRealtime
+      summary: Connect to the real-time collaboration WebSocket room (protocol v1)
+      description: |
+        Maps to `IBackendService.connectRealtime(credentials, onEvent)`.
+        Upgrades the HTTP connection to a WebSocket scoped to `{sessionId}`.
+
+        **Authentication**: Requires a valid `CollabCredentials.short_lived_token` whose
+        `session_id` matches `{sessionId}` and whose `participant_id` is still active
+        (`left_at == null`). Clients may supply the token via `Authorization: Bearer` or
+        the `token` query parameter (for browser `WebSocket` API compatibility).
+
+        **Connection Lifecycle**:
+        - On connect, the server sends a `room_joined` event to the connecting client with
+          the latest `snapshot`, subsequent `operations`, and current room `presence`, and
+          broadcasts a `presence_update` event to all connected clients in the room.
+        - Client-to-server JSON frames follow `ClientSocketMessage`:
+          - `send_operation`: submits `{ protocol: "v1", type: "send_operation", client_operation_id, payload }`
+            and receives either a `document_update` broadcast (and/or ack) or an `error` event
+            (`FORBIDDEN`, `READ_ONLY`, `EDITING_LOCKED`, `SESSION_ENDED`).
+          - `send_presence`: submits `{ protocol: "v1", type: "send_presence", cursor, selected_ids }`
+            and triggers a `presence_update` broadcast to the room.
+        - Server-to-client JSON frames follow `ServerSocketEvent` (`room_joined`,
+          `document_update`, `presence_update`, `permission_changed`, `session_ended`, `error`).
+        - On disconnect, the server removes the participant from active room presence and
+          broadcasts `presence_update`.
+      security:
+        - collabTokenAuth: []
+        - collabTokenQuery: []
+      parameters:
+        - name: Upgrade
+          in: header
+          required: false
+          schema:
+            type: string
+            enum: [websocket]
+          description: Standard WebSocket upgrade header.
+        - name: Connection
+          in: header
+          required: false
+          schema:
+            type: string
+            example: Upgrade
+          description: Standard WebSocket connection header.
+      responses:
+        '101':
+          description: |
+            Switching Protocols — WebSocket connection established.
+            Inbound messages conform to `ClientSocketMessage`; outbound messages conform to
+            `ServerSocketEvent`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ServerSocketEvent'
+                  - $ref: '#/components/schemas/ClientSocketMessage'
+        '401':
+          description: Missing or invalid collaboration credentials (`UNAUTHORIZED_SOCKET`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Participant is no longer active or token does not match session (`FORBIDDEN`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    interviewerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Bearer token for an authenticated interviewer account, obtained via
+        `POST /api/v1/auth/magic-link`.
+    collabTokenAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Short-lived session-scoped collaboration token (`CollabCredentials.short_lived_token`,
+        1-hour TTL) issued by `POST /api/v1/guest-links/{token}/join` or
+        `GET /api/v1/sessions/{sessionId}/canvas-access`.
+    collabTokenQuery:
+      type: apiKey
+      in: query
+      name: token
+      description: |
+        Query-parameter transport for `CollabCredentials.short_lived_token`, used by browser
+        WebSocket clients that cannot set custom `Authorization` headers during the handshake.
+
+  parameters:
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      description: Unique interview session identifier (e.g., `ses_demo_video`).
+      schema:
+        type: string
+        minLength: 1
+    LinkId:
+      name: linkId
+      in: path
+      required: true
+      description: Unique guest link identifier (e.g., `lnk_...`).
+      schema:
+        type: string
+        minLength: 1
+    GuestToken:
+      name: token
+      in: path
+      required: true
+      description: High-entropy raw invite token (>= 32 hex chars / 128 bits) from the guest join URL.
+      schema:
+        type: string
+        minLength: 32
+    ParticipantId:
+      name: participantId
+      in: path
+      required: true
+      description: Unique participant identifier (e.g., `part_...` or `guest_...`).
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    BadRequestError:
+      description: Validation or malformed request error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: Missing or invalid authentication credentials (`UNAUTHORIZED`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ForbiddenError:
+      description: Authenticated actor lacks permission for this session or action (`FORBIDDEN`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    SessionNotFoundError:
+      description: Interview session does not exist (`SESSION_NOT_FOUND`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    # -------------------------------------------------------------------------
+    # Enums & Primitives
+    # -------------------------------------------------------------------------
+    SessionState:
+      type: string
+      enum: [draft, live, ended, archived]
+
+    ParticipantRole:
+      type: string
+      enum: [owner, interviewer, candidate, observer]
+
+    GuestLinkRole:
+      type: string
+      enum: [candidate, observer]
+
+    ConnectionStatus:
+      type: string
+      enum: [connected, reconnecting, offline]
+
+    ConnectorStyle:
+      type: string
+      enum: [straight, elbow, curved]
+
+    LineStyle:
+      type: string
+      enum: [solid, dashed]
+
+    SessionTemplate:
+      type: string
+      enum: [blank, video-streaming]
+
+    AuditAction:
+      type: string
+      enum:
+        - session_created
+        - session_started
+        - session_ended
+        - link_created
+        - link_revoked
+        - permission_changed
+        - participant_removed
+        - canvas_cleared
+
+    Point2D:
+      type: object
+      additionalProperties: false
+      required: [x, y]
+      properties:
+        x:
+          type: number
+        y:
+          type: number
+
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code (matching `BackendError.code`).
+          example: EDITING_LOCKED
+        message:
+          type: string
+          description: Human-readable error message suitable for display in UI banners.
+          example: Candidate editing is currently locked.
+        correlation_id:
+          type: string
+          description: Optional request/event trace identifier.
+
+    # -------------------------------------------------------------------------
+    # Auth & Users
+    # -------------------------------------------------------------------------
+    User:
+      type: object
+      required: [id, email, display_name, organization_id, created_at]
+      properties:
+        id:
+          type: string
+          example: usr_owner_1
+        email:
+          type: string
+          format: email
+          maxLength: 160
+          example: sarah.miller@company.com
+        display_name:
+          type: string
+          maxLength: 80
+          example: Sarah Miller
+        organization_id:
+          type: string
+          nullable: true
+          example: org_1
+        created_at:
+          type: string
+          format: date-time
+
+    MagicLinkSignInRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 160
+        display_name:
+          type: string
+          maxLength: 80
+          description: Optional display name; defaults to the local part of `email` when creating a new user.
+
+    AuthResponse:
+      type: object
+      required: [user, access_token]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        access_token:
+          type: string
+          description: 'Bearer JWT to send in `Authorization: Bearer <token>` for `interviewerAuth` endpoints.'
+
+    # -------------------------------------------------------------------------
+    # Sessions
+    # -------------------------------------------------------------------------
+    InterviewSession:
+      type: object
+      required:
+        - id
+        - owner_user_id
+        - title
+        - prompt
+        - state
+        - candidate_editing_enabled
+        - max_participants
+        - duration_minutes
+        - scheduled_at
+        - started_at
+        - ended_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: ses_demo_video
+        owner_user_id:
+          type: string
+          example: usr_owner_1
+        title:
+          type: string
+          maxLength: 160
+        prompt:
+          type: string
+          maxLength: 4000
+        state:
+          $ref: '#/components/schemas/SessionState'
+        candidate_editing_enabled:
+          type: boolean
+        max_participants:
+          type: integer
+          minimum: 1
+          default: 10
+        duration_minutes:
+          type: integer
+          minimum: 1
+          default: 45
+        scheduled_at:
+          type: string
+          format: date-time
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SessionSummary:
+      allOf:
+        - $ref: '#/components/schemas/InterviewSession'
+        - type: object
+          required: [participant_names, active_link]
+          properties:
+            participant_names:
+              type: array
+              items:
+                type: string
+              description: Display names of currently active (`left_at == null`) participants.
+            active_link:
+              allOf:
+                - $ref: '#/components/schemas/GuestLink'
+              nullable: true
+              description: Current non-revoked guest link for the session, if any.
+
+    CreateSessionRequest:
+      type: object
+      required: [title, prompt]
+      properties:
+        title:
+          type: string
+          maxLength: 160
+          description: Defaults to `Untitled System Design Interview` if blank.
+        prompt:
+          type: string
+          maxLength: 4000
+          description: Problem statement / interview prompt (may be empty string).
+        duration_minutes:
+          type: integer
+          minimum: 1
+          default: 45
+        max_participants:
+          type: integer
+          minimum: 1
+          default: 10
+        template:
+          $ref: '#/components/schemas/SessionTemplate'
+          default: blank
+
+    UpdateSessionRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 160
+        prompt:
+          type: string
+          maxLength: 4000
+        candidate_editing_enabled:
+          type: boolean
+        state:
+          $ref: '#/components/schemas/SessionState'
+
+    EndSessionResponse:
+      type: object
+      required: [session, finalSnapshot]
+      properties:
+        session:
+          $ref: '#/components/schemas/InterviewSession'
+        finalSnapshot:
+          $ref: '#/components/schemas/CanvasSnapshot'
+
+    # -------------------------------------------------------------------------
+    # Guest Links & Participants
+    # -------------------------------------------------------------------------
+    GuestLink:
+      type: object
+      required:
+        - id
+        - session_id
+        - token_hash
+        - role_granted
+        - expires_at
+        - max_uses
+        - use_count
+        - revoked_at
+        - created_at
+      properties:
+        id:
+          type: string
+          example: lnk_m1a2b3c4
+        session_id:
+          type: string
+        token_hash:
+          type: string
+          description: SHA-256 hex digest of the raw invite token (plaintext is never stored).
+        role_granted:
+          $ref: '#/components/schemas/GuestLinkRole'
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        max_uses:
+          type: integer
+          minimum: 1
+          nullable: true
+        use_count:
+          type: integer
+          minimum: 0
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    CreateGuestLinkRequest:
+      type: object
+      properties:
+        role_granted:
+          $ref: '#/components/schemas/GuestLinkRole'
+          default: candidate
+        expires_in_minutes:
+          type: integer
+          minimum: 1
+          nullable: true
+          default: null
+        max_uses:
+          type: integer
+          minimum: 1
+          nullable: true
+          default: null
+        rotate_existing:
+          type: boolean
+          default: true
+          description: When true (default), revokes all existing active links for the session before creating the new link.
+
+    GuestLinkCreated:
+      type: object
+      required: [link, raw_token, url]
+      properties:
+        link:
+          $ref: '#/components/schemas/GuestLink'
+        raw_token:
+          type: string
+          minLength: 32
+          description: One-time plaintext high-entropy token (>=128 bits); never returned again.
+        url:
+          type: string
+          format: uri
+          example: https://sysdesign.live/join/0123456789abcdef0123456789abcdef
+
+    GuestTokenInspection:
+      type: object
+      required: [session_id, title, state, joinable]
+      properties:
+        session_id:
+          type: string
+          description: Session ID when joinable, or empty string when invalid/unavailable.
+        title:
+          type: string
+        state:
+          $ref: '#/components/schemas/SessionState'
+        joinable:
+          type: boolean
+        reason:
+          type: string
+          description: Present when `joinable` is `false`, explaining why the link cannot be used.
+
+    JoinGuestLinkRequest:
+      type: object
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 60
+          example: Alex Chen
+
+    Participant:
+      type: object
+      required:
+        - id
+        - session_id
+        - user_id
+        - display_name
+        - role
+        - color
+        - joined_at
+        - left_at
+      properties:
+        id:
+          type: string
+          example: guest_m1a2b3c4
+        session_id:
+          type: string
+        user_id:
+          type: string
+          nullable: true
+          description: Populated for authenticated users; `null` for guest participants.
+        display_name:
+          type: string
+          maxLength: 80
+        role:
+          $ref: '#/components/schemas/ParticipantRole'
+        color:
+          type: string
+          description: Hex color assigned for participant cursor and remote selection indicators.
+          example: '#2563eb'
+        joined_at:
+          type: string
+          format: date-time
+        left_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    CollabCredentials:
+      type: object
+      required: [session_id, participant_id, role, short_lived_token, expires_at]
+      properties:
+        session_id:
+          type: string
+        participant_id:
+          type: string
+        role:
+          $ref: '#/components/schemas/ParticipantRole'
+        short_lived_token:
+          type: string
+          description: Short-lived bearer token (1-hour TTL) scoped to `session_id` and `participant_id`.
+        expires_at:
+          type: string
+          format: date-time
+
+    JoinGuestLinkResponse:
+      type: object
+      required: [session, participant, credentials]
+      properties:
+        session:
+          $ref: '#/components/schemas/InterviewSession'
+        participant:
+          $ref: '#/components/schemas/Participant'
+        credentials:
+          $ref: '#/components/schemas/CollabCredentials'
+
+    # -------------------------------------------------------------------------
+    # Canvas Domain & Operations
+    # -------------------------------------------------------------------------
+    CanvasNode:
+      type: object
+      required:
+        - id
+        - kind
+        - componentType
+        - category
+        - label
+        - x
+        - y
+        - width
+        - height
+        - zIndex
+        - updatedAt
+        - updatedBy
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [component, sticky, text, shape]
+        componentType:
+          type: string
+          description: Palette component identifier (e.g., `service`, `api_gateway`, `relational_db`, `sticky_note`, `text`).
+        category:
+          type: string
+          description: Palette category (e.g., `General`, `Data`, `Messaging`, `Network`, `Compute`, `AI`).
+        label:
+          type: string
+          maxLength: 400
+        description:
+          type: string
+          maxLength: 1000
+        x:
+          type: number
+        y:
+          type: number
+        width:
+          type: number
+        height:
+          type: number
+        fill:
+          type: string
+        stroke:
+          type: string
+        zIndex:
+          type: integer
+        updatedAt:
+          type: integer
+          format: int64
+          description: Client/server LWW timestamp in Unix milliseconds.
+        updatedBy:
+          type: string
+          description: Participant ID of the last editor.
+
+    CanvasConnector:
+      type: object
+      required:
+        - id
+        - fromNodeId
+        - toNodeId
+        - label
+        - style
+        - lineStyle
+        - strokeWidth
+        - color
+        - arrowStart
+        - arrowEnd
+        - updatedAt
+        - updatedBy
+      properties:
+        id:
+          type: string
+        fromNodeId:
+          type: string
+        toNodeId:
+          type: string
+        label:
+          type: string
+          maxLength: 120
+        style:
+          $ref: '#/components/schemas/ConnectorStyle'
+        lineStyle:
+          $ref: '#/components/schemas/LineStyle'
+        strokeWidth:
+          type: integer
+          enum: [1, 2, 3]
+        color:
+          type: string
+          example: '#475569'
+        arrowStart:
+          type: boolean
+        arrowEnd:
+          type: boolean
+        updatedAt:
+          type: integer
+          format: int64
+          description: LWW timestamp in Unix milliseconds.
+        updatedBy:
+          type: string
+
+    FreehandStroke:
+      type: object
+      required: [id, tool, color, width, opacity, points, updatedAt, updatedBy]
+      properties:
+        id:
+          type: string
+        tool:
+          type: string
+          enum: [pen, highlighter]
+        color:
+          type: string
+        width:
+          type: number
+        opacity:
+          type: number
+          minimum: 0
+          maximum: 1
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/Point2D'
+        updatedAt:
+          type: integer
+          format: int64
+        updatedBy:
+          type: string
+
+    CanvasState:
+      type: object
+      required: [schema_version, nodes, connectors, strokes]
+      properties:
+        schema_version:
+          type: integer
+          example: 1
+        nodes:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/CanvasNode'
+        connectors:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/CanvasConnector'
+        strokes:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FreehandStroke'
+
+    CanvasSnapshot:
+      type: object
+      required: [id, canvas_document_id, operation_cursor, state, checksum, created_at]
+      properties:
+        id:
+          type: string
+        canvas_document_id:
+          type: string
+          example: doc_ses_demo_video
+        operation_cursor:
+          type: integer
+          minimum: 0
+        state:
+          $ref: '#/components/schemas/CanvasState'
+        checksum:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    UpsertNodePayload:
+      type: object
+      required: [type, node]
+      properties:
+        type:
+          type: string
+          enum: [upsert_node]
+        node:
+          $ref: '#/components/schemas/CanvasNode'
+
+    DeleteNodePayload:
+      type: object
+      required: [type, nodeId]
+      properties:
+        type:
+          type: string
+          enum: [delete_node]
+        nodeId:
+          type: string
+          description: Deleting a node also removes any connectors attached to `nodeId`.
+
+    UpsertConnectorPayload:
+      type: object
+      required: [type, connector]
+      properties:
+        type:
+          type: string
+          enum: [upsert_connector]
+        connector:
+          $ref: '#/components/schemas/CanvasConnector'
+
+    DeleteConnectorPayload:
+      type: object
+      required: [type, connectorId]
+      properties:
+        type:
+          type: string
+          enum: [delete_connector]
+        connectorId:
+          type: string
+
+    AddStrokePayload:
+      type: object
+      required: [type, stroke]
+      properties:
+        type:
+          type: string
+          enum: [add_stroke]
+        stroke:
+          $ref: '#/components/schemas/FreehandStroke'
+
+    DeleteStrokePayload:
+      type: object
+      required: [type, strokeId]
+      properties:
+        type:
+          type: string
+          enum: [delete_stroke]
+        strokeId:
+          type: string
+
+    ClearCanvasPayload:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [clear_canvas]
+          description: Owner-only operation. Snapshots current state before clearing and records a `canvas_cleared` audit event.
+
+    CanvasOpPayload:
+      oneOf:
+        - $ref: '#/components/schemas/UpsertNodePayload'
+        - $ref: '#/components/schemas/DeleteNodePayload'
+        - $ref: '#/components/schemas/UpsertConnectorPayload'
+        - $ref: '#/components/schemas/DeleteConnectorPayload'
+        - $ref: '#/components/schemas/AddStrokePayload'
+        - $ref: '#/components/schemas/DeleteStrokePayload'
+        - $ref: '#/components/schemas/ClearCanvasPayload'
+      discriminator:
+        propertyName: type
+        mapping:
+          upsert_node: '#/components/schemas/UpsertNodePayload'
+          delete_node: '#/components/schemas/DeleteNodePayload'
+          upsert_connector: '#/components/schemas/UpsertConnectorPayload'
+          delete_connector: '#/components/schemas/DeleteConnectorPayload'
+          add_stroke: '#/components/schemas/AddStrokePayload'
+          delete_stroke: '#/components/schemas/DeleteStrokePayload'
+          clear_canvas: '#/components/schemas/ClearCanvasPayload'
+
+    CanvasOperation:
+      type: object
+      required:
+        - id
+        - canvas_document_id
+        - actor_id
+        - client_operation_id
+        - payload
+        - server_received_at
+        - cursor
+      properties:
+        id:
+          type: string
+        canvas_document_id:
+          type: string
+        actor_id:
+          type: string
+          description: Participant ID of the actor who submitted the operation.
+        client_operation_id:
+          type: string
+          description: Client-generated idempotency key deduplicated per session.
+        payload:
+          $ref: '#/components/schemas/CanvasOpPayload'
+        server_received_at:
+          type: string
+          format: date-time
+        cursor:
+          type: integer
+          minimum: 1
+          description: Strictly monotonic sequence number within the session.
+
+    SubmitCanvasOperationRequest:
+      type: object
+      required: [client_operation_id, payload]
+      properties:
+        client_operation_id:
+          type: string
+          minLength: 1
+        payload:
+          $ref: '#/components/schemas/CanvasOpPayload'
+
+    CanvasAccessResponse:
+      type: object
+      required: [snapshot, operations, credentials]
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/CanvasSnapshot'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/CanvasOperation'
+          description: Ordered operations with `cursor > snapshot.operation_cursor`.
+        credentials:
+          $ref: '#/components/schemas/CollabCredentials'
+
+    CanvasExportResponse:
+      type: object
+      required: [exported_at, session, canvas]
+      properties:
+        exported_at:
+          type: string
+          format: date-time
+        session:
+          type: object
+          required: [id, title, state]
+          properties:
+            id:
+              type: string
+            title:
+              type: string
+            state:
+              $ref: '#/components/schemas/SessionState'
+        canvas:
+          $ref: '#/components/schemas/CanvasState'
+
+    AuditEvent:
+      type: object
+      required: [id, session_id, actor_id, action, timestamp]
+      properties:
+        id:
+          type: string
+        session_id:
+          type: string
+        actor_id:
+          type: string
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        timestamp:
+          type: string
+          format: date-time
+        metadata:
+          type: object
+          additionalProperties: true
+
+    # -------------------------------------------------------------------------
+    # Real-time Collaboration Protocol (WebSocket v1)
+    # -------------------------------------------------------------------------
+    PresenceState:
+      type: object
+      required:
+        - participant_id
+        - display_name
+        - role
+        - color
+        - connection_state
+        - cursor
+        - selected_ids
+      properties:
+        participant_id:
+          type: string
+        display_name:
+          type: string
+        role:
+          $ref: '#/components/schemas/ParticipantRole'
+        color:
+          type: string
+        connection_state:
+          $ref: '#/components/schemas/ConnectionStatus'
+        cursor:
+          allOf:
+            - $ref: '#/components/schemas/Point2D'
+          nullable: true
+        selected_ids:
+          type: array
+          items:
+            type: string
+
+    ClientSendOperationMessage:
+      type: object
+      required: [protocol, type, client_operation_id, payload]
+      properties:
+        protocol:
+          type: string
+          enum: [v1]
+        type:
+          type: string
+          enum: [send_operation]
+        client_operation_id:
+          type: string
+        payload:
+          $ref: '#/components/schemas/CanvasOpPayload'
+
+    ClientSendPresenceMessage:
+      type: object
+      required: [protocol, type, cursor, selected_ids]
+      properties:
+        protocol:
+          type: string
+          enum: [v1]
+        type:
+          type: string
+          enum: [send_presence]
+        cursor:
+          allOf:
+            - $ref: '#/components/schemas/Point2D'
+          nullable: true
+        selected_ids:
+          type: array
+          items:
+            type: string
+
+    ClientSocketMessage:
+      oneOf:
+        - $ref: '#/components/schemas/ClientSendOperationMessage'
+        - $ref: '#/components/schemas/ClientSendPresenceMessage'
+      discriminator:
+        propertyName: type
+        mapping:
+          send_operation: '#/components/schemas/ClientSendOperationMessage'
+          send_presence: '#/components/schemas/ClientSendPresenceMessage'
+
+    RoomJoinedEvent:
+      type: object
+      required: [protocol, type, session_id, snapshot, operations, presence]
+      properties:
+        protocol:
+          type: string
+          enum: [v1]
+        type:
+          type: string
+          enum: [room_joined]
+        session_id:
+          type: string
+        snapshot:
+          $ref: '#/components/schemas/CanvasSnapshot'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/CanvasOperation'
+        presence:
+          type: array
+          items:
+            $ref: '#/components/schemas/PresenceState'
+
+    DocumentUpdateEvent:
+      type: object
+      required: [protocol, type, session_id, operation]
+      properties:
+        protocol:
+          type: string
+          enum: [v1]
+        type:
+          type: string
+          enum: [document_update]
+        session_id:
+          type: string
+        operation:
+          $ref: '#/components/schemas/CanvasOperation'
+
+    PresenceUpdateEvent:
+      type: object
+      required: [protocol, type, session_id, presence]
+      properties:
+        protocol:
+          type: string
+          enum: [v1]
+        type:
+          type: string
+          enum: [presence_update]
+        session_id:
+          type: string
+        presence:
+          type: array
+          items:
+            $ref: '#/components/schemas/PresenceState'
+
+    PermissionChangedEvent:
+      type: object
+      required: [protocol, type, session_id, candidate_editing_enabled]
+      properties:
+        protocol:
+          type: string
+          enum: [v1]
+        type:
+          type: string
+          enum: [permission_changed]
+        session_id:
+          type: string
+        candidate_editing_enabled:
+          type: boolean
+
+    SessionEndedEvent:
+      type: object
+      required: [protocol, type, session_id, final_snapshot]
+      properties:
+        protocol:
+          type: string
+          enum: [v1]
+        type:
+          type: string
+          enum: [session_ended]
+        session_id:
+          type: string
+        final_snapshot:
+          $ref: '#/components/schemas/CanvasSnapshot'
+
+    SocketErrorEvent:
+      type: object
+      required: [protocol, type, code, message]
+      properties:
+        protocol:
+          type: string
+          enum: [v1]
+        type:
+          type: string
+          enum: [error]
+        code:
+          type: string
+        message:
+          type: string
+        correlation_id:
+          type: string
+
+    ServerSocketEvent:
+      oneOf:
+        - $ref: '#/components/schemas/RoomJoinedEvent'
+        - $ref: '#/components/schemas/DocumentUpdateEvent'
+        - $ref: '#/components/schemas/PresenceUpdateEvent'
+        - $ref: '#/components/schemas/PermissionChangedEvent'
+        - $ref: '#/components/schemas/SessionEndedEvent'
+        - $ref: '#/components/schemas/SocketErrorEvent'
+      discriminator:
+        propertyName: type
+        mapping:
+          room_joined: '#/components/schemas/RoomJoinedEvent'
+          document_update: '#/components/schemas/DocumentUpdateEvent'
+          presence_update: '#/components/schemas/PresenceUpdateEvent'
+          permission_changed: '#/components/schemas/PermissionChangedEvent'
+          session_ended: '#/components/schemas/SessionEndedEvent'
+          error: '#/components/schemas/SocketErrorEvent'
