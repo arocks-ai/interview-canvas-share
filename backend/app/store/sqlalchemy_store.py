@@ -9,12 +9,12 @@ from sqlalchemy import Engine, delete, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.security import (
-    COLLAB_TOKEN_EXPIRE_SECONDS,
     generate_high_entropy_token,
     hash_guest_token,
     hash_password,
     verify_password,
 )
+from app.config import get_settings
 from app.errors import APIError
 from app.models.domain import (
     AddStrokePayload,
@@ -261,9 +261,9 @@ class DatabaseStore:
         database_url: Optional[str] = None,
         engine: Optional[Engine] = None,
         seed: bool = True,
-        join_base_url: str = "https://sysdesign.live/join",
+        join_base_url: Optional[str] = None,
     ) -> None:
-        self.join_base_url = join_base_url.rstrip("/")
+        self.join_base_url = (join_base_url or get_settings().join_base_url).rstrip("/")
         self.engine: Engine = engine if engine is not None else create_db_engine(database_url)
         self.session_factory = sessionmaker(
             bind=self.engine,
@@ -511,7 +511,7 @@ class DatabaseStore:
         self, db: Session, participant: ParticipantORM
     ) -> CollabCredentials:
         expires_at = (
-            (utc_now() + timedelta(seconds=COLLAB_TOKEN_EXPIRE_SECONDS))
+            (utc_now() + timedelta(seconds=get_settings().collab_token_expire_seconds))
             .isoformat()
             .replace("+00:00", "Z")
         )

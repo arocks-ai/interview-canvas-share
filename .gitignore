@@ -24,6 +24,11 @@ lerna-debug.log*
 .env.*
 !.env.example
 
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
 # Testing & Coverage
 coverage/
 .nyc_output/

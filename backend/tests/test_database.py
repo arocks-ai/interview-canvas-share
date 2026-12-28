@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.pool import StaticPool
 
+from app.config import get_settings, load_env_file
 from app.main import create_app
 from app.store.database import (
     DEFAULT_DATABASE_URL,
@@ -132,3 +133,38 @@ def test_file_backed_sqlite_persistence_across_restarts(
 
         audit = client2.get(f"/api/v1/sessions/{sid}/audit-events", headers=headers2).json()
         assert [e["action"] for e in audit] == ["session_created", "session_started", "link_created"]
+
+
+def test_dotenv_file_loading_and_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging_env = tmp_path / ".env.staging"
+    staging_env.write_text(
+        "DATABASE_URL=sqlite:///./staging_only.db\n"
+        "SYSDESIGN_JWT_SECRET=staging-secret-value-at-least-32-bytes\n"
+        "CORS_ORIGINS=http://example.com,http://localhost:5173\n"
+        "SYSDESIGN_JOIN_BASE_URL=https://from-file.example.com/join\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("SYSDESIGN_JWT_SECRET", raising=False)
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    # Explicit process env var must not be overridden by .env file
+    monkeypatch.setenv("SYSDESIGN_JOIN_BASE_URL", "https://custom.example.com/join")
+    monkeypatch.setenv("ENV_FILE", str(staging_env))
+
+    loaded = load_env_file(override=False)
+    assert loaded == staging_env
+
+    settings = get_settings()
+    assert settings.database_url == "sqlite:///./staging_only.db"
+    assert settings.jwt_secret == "staging-secret-value-at-least-32-bytes"
+    assert settings.cors_origins == ["http://example.com", "http://localhost:5173"]
+    assert settings.join_base_url == "https://custom.example.com/join"
+
+
+def test_missing_env_file_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENV_FILE", ".env.nonexistent")
+    with pytest.raises(FileNotFoundError, match=r"\.env\.nonexistent"):
+        load_env_file()

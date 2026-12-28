@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, Optional
 
 from sqlalchemy import (
@@ -19,21 +18,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.pool import StaticPool
 
-DEFAULT_DATABASE_URL = "sqlite:///./sysdesign_live.db"
-
-
-def normalize_database_url(url: str) -> str:
-    """Normalize legacy dialect prefixes (e.g., Heroku-style `postgres://`) for SQLAlchemy 2."""
-    trimmed = url.strip()
-    if trimmed.startswith("postgres://"):
-        return "postgresql://" + trimmed[len("postgres://") :]
-    return trimmed
+from app.config import DEFAULT_DATABASE_URL, get_settings, normalize_database_url
 
 
 def get_database_url() -> str:
-    """Resolve the database connection string from `DATABASE_URL` (default: local SQLite)."""
-    raw = os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
-    return normalize_database_url(raw)
+    """Resolve the database connection string from `DATABASE_URL` / `.env` (default: local SQLite)."""
+    return get_settings().database_url
 
 
 def build_engine_kwargs(database_url: str) -> Dict[str, Any]:

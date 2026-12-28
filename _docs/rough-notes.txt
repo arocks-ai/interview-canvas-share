@@ -1,3 +1,27 @@
+Steps to build application
+------------------------
+- Generate spec.md file (ask AI tool to brainstrom idea)
+- Build front end with mockup backend (use loveable or any other AI tool)
+- create openapi.yaml for frontend apis
+- create backend python + FastAPI with in-memory DB 
+- replace in-memrory DB with SQLite and SQLAlchemy 
+- configure to use .env file & make file generation
+
+
+
+
+Initial Prompt
+------------------------
+Create a system design interview application. 
+
+[Paste the generated specification, @spec.md here.]
+
+Centralize every backend call in one services layer, and create a mock
+implementation of it so the whole app runs without a real backend.
+
+Add tests.
+
+
 
 openapi.yaml creation
 ------------------------
